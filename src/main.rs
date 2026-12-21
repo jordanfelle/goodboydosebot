@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::Utc;
-use goodboydosebot::bot::{TgNotifier, on_callback};
+use goodboydosebot::bot::{BotName, COMMANDS, TgNotifier, on_callback, on_message};
 use goodboydosebot::db::Db;
 use goodboydosebot::scheduler::tick;
 use teloxide::adaptors::throttle::Limits;
@@ -45,10 +45,25 @@ async fn main() -> Result<()> {
         })
     };
 
-    let handler = Update::filter_callback_query().endpoint(on_callback);
-    tracing::info!("goodboydosebot started");
+    let me = bot
+        .get_me()
+        .await
+        .context("getMe failed: is the token right?")?;
+    let name = BotName(me.username().to_string());
+    let menu = COMMANDS
+        .iter()
+        .map(|(c, d)| teloxide::types::BotCommand::new(*c, *d))
+        .collect::<Vec<_>>();
+    if let Err(e) = bot.set_my_commands(menu).await {
+        tracing::warn!(error = %e, "setMyCommands failed");
+    }
+
+    let handler = dptree::entry()
+        .branch(Update::filter_callback_query().endpoint(on_callback))
+        .branch(Update::filter_message().endpoint(on_message));
+    tracing::info!(bot = %name.0, "goodboydosebot started");
     Dispatcher::builder(bot, handler)
-        .dependencies(dptree::deps![db])
+        .dependencies(dptree::deps![db, name])
         .enable_ctrlc_handler()
         .build()
         .dispatch()

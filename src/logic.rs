@@ -142,10 +142,15 @@ pub fn next_action(
     if dose.last_ping_at.is_none() {
         return Action::Ping { first: true };
     }
-    if now >= esc_at {
+    let warn_lead = policy.warn_before.min(policy.escalate_after);
+    // A buddy is never told before the owner has had the promised warning time: if the warning was
+    // missed (failed send, buddy attached late) it goes out first and escalation waits warn_lead.
+    let warned_in_time = !policy.has_buddy
+        || warn_lead.is_zero()
+        || dose.warned_at.is_some_and(|w| now >= w + warn_lead);
+    if now >= esc_at && warned_in_time {
         return Action::Escalate { late };
     }
-    let warn_lead = policy.warn_before.min(policy.escalate_after);
     if policy.has_buddy && dose.warned_at.is_none() && now >= esc_at - warn_lead {
         return Action::Warn;
     }
@@ -337,8 +342,12 @@ mod tests {
     fn downtime_catch_up_escalates_once_marked_late() {
         let mut d = dose();
         d.last_ping_at = Some(t(7, 0)); // it was created and pinged on time, then the bot went down
+        // Even late, the owner gets the warning first, then the buddy is told after the warning period.
+        assert_eq!(next_action(&d, &policy(), None, t(11, 0)), Action::Warn);
+        d.warned_at = Some(t(11, 0));
+        d.last_ping_at = Some(t(11, 0));
         assert_eq!(
-            next_action(&d, &policy(), None, t(11, 0)),
+            next_action(&d, &policy(), None, t(11, 15)),
             Action::Escalate { late: true }
         );
     }
@@ -356,8 +365,33 @@ mod tests {
         assert_eq!(next_action(&d, &policy(), None, t(11, 29)), Action::None);
         d.last_ping_at = Some(t(13, 30)); // re-pings carried on meanwhile
         assert_eq!(next_action(&d, &policy(), None, t(13, 45)), Action::Warn);
+        d.warned_at = Some(t(13, 45));
         assert_eq!(
             next_action(&d, &policy(), None, t(14, 0)),
+            Action::Escalate { late: false }
+        );
+    }
+
+    #[test]
+    fn a_buddy_is_never_told_before_the_warning_period_has_passed() {
+        let mut d = dose();
+        d.last_ping_at = Some(t(10, 0));
+        // Escalation time passed (10:00) without a warning (e.g. buddy attached late): warn first.
+        assert_eq!(next_action(&d, &policy(), None, t(10, 5)), Action::Warn);
+        // Warned at 10:05: still waiting at 10:19, escalates at 10:20.
+        d.warned_at = Some(t(10, 5));
+        d.last_ping_at = Some(t(10, 5));
+        assert_eq!(next_action(&d, &policy(), None, t(10, 19)), Action::None);
+        assert_eq!(
+            next_action(&d, &policy(), None, t(10, 20)),
+            Action::Escalate { late: true }
+        );
+        // No warning requested: escalates at once. No buddy: also at once.
+        let mut p = policy();
+        p.warn_before = Duration::zero();
+        d.warned_at = None;
+        assert_eq!(
+            next_action(&d, &p, None, t(10, 5)),
             Action::Escalate { late: false }
         );
     }
