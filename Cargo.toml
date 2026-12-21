@@ -1,0 +1,20 @@
+[package]
+name = "goodboydosebot"
+version = "0.1.0"
+edition = "2024"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"] }
+
+[dependencies]
+anyhow = "1.0.105"
+chrono = "0.4.46"
+chrono-tz = "0.10.4"
+rand = "0.10.5"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros", "chrono"] }
+teloxide = { version = "0.17.0", features = ["macros", "throttle", "ctrlc_handler"] }
+thiserror = "2.0.21"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "time", "signal"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
