@@ -276,12 +276,23 @@ async fn restart_after_downtime_escalates_once_and_says_late() {
     let (db, n) = world(true).await;
     tick(&db, &n, at(6, 0)).await.unwrap();
     n.take();
-    // Bot was down from 06:00 to 10:00.
+    // Bot was down from 06:00 to 10:00. The owner still gets the warning first...
     tick(&db, &n, at(10, 0)).await.unwrap();
+    let s = n.take();
+    assert!(
+        to(&s, BUDDY_CHAT).is_empty(),
+        "buddy not told without a warning: {s:?}"
+    );
+    assert!(
+        to(&s, OWNER_CHAT).iter().any(|t| is(&copy::WARNING, t)),
+        "{s:?}"
+    );
+    // ...and the buddy hears about it once the warning period has passed.
+    tick(&db, &n, at(10, 15)).await.unwrap();
     let s = n.take();
     let buddy = s.iter().find(|m| m.0 == BUDDY_CHAT).expect("buddy told");
     assert!(is(&copy::BUDDY_ALERT_LATE, &buddy.1), "{}", buddy.1);
-    tick(&db, &n, at(10, 1)).await.unwrap();
+    tick(&db, &n, at(10, 16)).await.unwrap();
     assert!(n.take().is_empty());
 }
 
@@ -388,6 +399,8 @@ async fn buddy_unreachable_is_retried_then_given_up_and_the_owner_is_told() {
     let (db, n) = world(true).await;
     tick(&db, &n, at(6, 0)).await.unwrap();
     n.take();
+    tick(&db, &n, at(8, 45)).await.unwrap();
+    n.take();
     n.fail_chats.lock().unwrap().push(BUDDY_CHAT);
     for m in 0..5 {
         tick(&db, &n, at(9, m)).await.unwrap();
@@ -412,6 +425,7 @@ async fn blocked_owner_who_was_already_pinged_still_escalates_to_the_buddy() {
     tick(&db, &n, at(6, 0)).await.unwrap();
     n.take();
     db.set_blocked(OWNER).await.unwrap();
+    // Nobody can warn a blocked owner, so the buddy is told on time without one.
     tick(&db, &n, at(9, 0)).await.unwrap();
     let s = n.take();
     assert_eq!(to(&s, BUDDY_CHAT).len(), 1, "{s:?}");
@@ -433,7 +447,7 @@ async fn escalation_longer_than_the_slot_gap_still_alerts_before_the_next_slot()
         .await
         .unwrap();
     // 07:00 and 12:00 local (06:00Z and 11:00Z): the 07:00 dose must escalate before 11:00Z.
-    for (h, m) in [(6, 0), (7, 0), (8, 0), (9, 0), (10, 0), (10, 55)] {
+    for (h, m) in [(6, 0), (7, 0), (8, 0), (9, 0), (10, 0), (10, 40), (10, 55)] {
         tick(&db, &n, at(h, m)).await.unwrap();
     }
     let s = n.take();
@@ -461,6 +475,7 @@ async fn a_dose_created_late_after_downtime_pings_first_and_does_not_escalate_at
 async fn late_take_tells_the_buddy_who_was_alerted_even_if_the_buddy_was_changed_since() {
     let (db, n) = world(true).await;
     tick(&db, &n, at(6, 0)).await.unwrap();
+    tick(&db, &n, at(8, 45)).await.unwrap();
     tick(&db, &n, at(9, 0)).await.unwrap();
     n.take();
     db.upsert_user(3, 300, Some("other"), "Cy").await.unwrap();
@@ -502,6 +517,7 @@ async fn a_revoked_buddy_is_not_alerted() {
 async fn skipping_after_the_buddy_was_alerted_tells_them() {
     let (db, n) = world(true).await;
     tick(&db, &n, at(6, 0)).await.unwrap();
+    tick(&db, &n, at(8, 45)).await.unwrap();
     tick(&db, &n, at(9, 0)).await.unwrap();
     n.take();
     let id = count(&db, "SELECT id FROM doses").await;

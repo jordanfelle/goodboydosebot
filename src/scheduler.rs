@@ -87,7 +87,12 @@ async fn handle<N: Notifier>(db: &Db, n: &N, od: &OpenDose, now: DateTime<Utc>) 
         .min();
     let policy = Policy {
         escalate_after: Duration::minutes(od.escalate_after_min),
-        warn_before: Duration::minutes(od.warn_before_min),
+        // A blocked owner can't be warned, so waiting for a warning would silence the safety net.
+        warn_before: if od.owner_blocked {
+            Duration::zero()
+        } else {
+            Duration::minutes(od.warn_before_min)
+        },
         repeat_every: Duration::minutes(od.repeat_every_min),
         has_buddy: od.buddy_chat.is_some(),
     };

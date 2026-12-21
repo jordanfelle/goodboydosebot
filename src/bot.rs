@@ -8,9 +8,11 @@ use teloxide::{ApiError, RequestError};
 
 use crate::copy::{self, esc, render};
 use crate::db::Db;
+use crate::flow::{self, Ctx, Input, Out, Who};
 use crate::logic::streak_days;
 use crate::scheduler::{self, Confirmed, Message, Notifier, SendError};
 use crate::time::next_slot_after;
+use teloxide::types::Message as Message_;
 
 pub type Tg = Throttle<Bot>;
 
@@ -77,7 +79,118 @@ fn parse_callback(data: &str) -> Option<Press> {
     }
 }
 
-pub async fn on_callback(bot: Tg, q: CallbackQuery, db: Db) -> anyhow::Result<()> {
+/// The bot's own @username (no @), used to build invite links.
+#[derive(Clone)]
+pub struct BotName(pub String);
+
+/// Menu entries shown by Telegram; kept in sync with the README's /setcommands list.
+pub const COMMANDS: &[(&str, &str)] = &[
+    ("start", "Wake up the good boy and set up your schedule"),
+    ("new", "Add a new treat schedule (times, escalation, buddy)"),
+    ("treat", "Log a dose as taken right now"),
+    ("snooze", "Delay your next reminder (10, 15, or 30 min)"),
+    ("schedule", "View or edit your daily treat times"),
+    ("bowl", "Check today's doses (taken vs. pending)"),
+    ("streak", "See how many days you've been a good boy"),
+    ("pause", "Temporarily quiet reminders (travel/nap mode)"),
+    ("resume", "Turn reminders back on"),
+    ("buddies", "Add, list or remove your buddies"),
+    ("timezone", "Change your timezone"),
+    ("deleteme", "Delete all your data"),
+    ("help", "What I can do"),
+];
+
+pub async fn send_outs(bot: &Tg, outs: Vec<Out>) {
+    for o in outs {
+        let mut req = bot
+            .send_message(ChatId(o.chat), o.text)
+            .parse_mode(ParseMode::Html);
+        if !o.buttons.is_empty() {
+            req = req.reply_markup(InlineKeyboardMarkup::new(o.buttons.into_iter().map(
+                |row| {
+                    row.into_iter()
+                        .map(|(label, data)| InlineKeyboardButton::callback(label, data))
+                },
+            )));
+        }
+        if let Err(e) = req.await {
+            tracing::warn!(chat = o.chat, error = %e, "could not send flow message");
+        }
+    }
+}
+
+fn who(u: &teloxide::types::User, chat: i64) -> Who {
+    Who {
+        id: u.id.0 as i64,
+        chat,
+        username: u.username.clone(),
+        first_name: u.first_name.clone(),
+    }
+}
+
+/// Splits "/cmd@botname args" into ("cmd", "args"). Commands addressed to another bot are ignored.
+fn parse_command(text: &str, bot: &str) -> Option<(String, String)> {
+    let rest = text.strip_prefix('/')?;
+    let (head, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let (cmd, target) = head
+        .split_once('@')
+        .map_or((head, None), |(c, t)| (c, Some(t)));
+    if target.is_some_and(|t| !t.eq_ignore_ascii_case(bot)) || cmd.is_empty() {
+        return None;
+    }
+    Some((cmd.to_string(), args.trim().to_string()))
+}
+
+pub async fn on_message(bot: Tg, msg: Message_, db: Db, name: BotName) -> anyhow::Result<()> {
+    // Private chats only: reminders and buddy alerts never go to groups.
+    let (Some(text), Some(from)) = (msg.text(), msg.from.as_ref()) else {
+        return Ok(());
+    };
+    if !msg.chat.is_private() {
+        return Ok(());
+    }
+    let input = match parse_command(text, &name.0) {
+        Some((name, args)) => Input::Command { name, args },
+        None if text.starts_with('/') => return Ok(()),
+        None => Input::Text(text.to_string()),
+    };
+    let notifier = TgNotifier { bot: bot.clone() };
+    let cx = Ctx {
+        db: &db,
+        n: &notifier,
+        bot: &name.0,
+        now: Utc::now(),
+    };
+    let outs = flow::handle(&cx, &who(from, msg.chat.id.0), input).await?;
+    send_outs(&bot, outs).await;
+    Ok(())
+}
+
+pub async fn on_callback(bot: Tg, q: CallbackQuery, db: Db, name: BotName) -> anyhow::Result<()> {
+    if let Some(data) = q.data.as_deref()
+        && matches!(data.get(..2), Some("w:" | "b:" | "m:"))
+    {
+        let _ = bot.answer_callback_query(q.id.clone()).await;
+        let notifier = TgNotifier { bot: bot.clone() };
+        let cx = Ctx {
+            db: &db,
+            n: &notifier,
+            bot: &name.0,
+            now: Utc::now(),
+        };
+        // The buttons live in a private chat with the presser, so the chat id is their user id.
+        let outs = flow::handle(
+            &cx,
+            &who(&q.from, q.from.id.0 as i64),
+            Input::Button(data.to_string()),
+        )
+        .await?;
+        if let Some(m) = q.message.as_ref() {
+            let _ = bot.edit_message_reply_markup(m.chat().id, m.id()).await;
+        }
+        send_outs(&bot, outs).await;
+        return Ok(());
+    }
     let Some(press) = q.data.as_deref().and_then(parse_callback) else {
         let _ = bot.answer_callback_query(q.id).await;
         return Ok(());
