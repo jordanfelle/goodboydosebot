@@ -45,6 +45,27 @@ async fn main() -> Result<()> {
         })
     };
 
+    // Nightly consistent copy next to the database, for whatever backs up /data.
+    let backup_dir = std::path::PathBuf::from(
+        std::env::var("BACKUP_DIR").unwrap_or_else(|_| "/data/backup".into()),
+    );
+    let snapshotter = {
+        let (db, mut stop) = (db.clone(), stop_tx.subscribe());
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(Duration::from_secs(24 * 3600));
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = every.tick() => {}
+                    _ = stop.changed() => break,
+                }
+                if let Err(e) = db.snapshot(&backup_dir, 7, Utc::now()).await {
+                    tracing::error!(error = %e, "snapshot failed");
+                }
+            }
+        })
+    };
+
     let me = bot
         .get_me()
         .await
@@ -70,5 +91,6 @@ async fn main() -> Result<()> {
         .await;
     let _ = stop_tx.send(true);
     let _ = tokio::time::timeout(Duration::from_secs(20), ticker).await;
+    snapshotter.abort();
     Ok(())
 }

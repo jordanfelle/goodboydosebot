@@ -497,3 +497,36 @@ pub struct OpenDose {
     pub buddy_chat: Option<i64>,
     pub buddy_name: Option<String>,
 }
+
+impl Db {
+    /// Writes a consistent copy of the database to `dir/goodboydosebot-YYYYMMDD.db` (replacing today's earlier one) and
+    /// deletes all but the newest `keep` copies. The live file is in WAL mode, so a plain file copy by a backup tool
+    /// could be torn; this copy is always whole.
+    pub async fn snapshot(
+        &self,
+        dir: &std::path::Path,
+        keep: usize,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let target = dir.join(format!("goodboydosebot-{}.db", now.format("%Y%m%d")));
+        let tmp = dir.join("snapshot.tmp");
+        let _ = std::fs::remove_file(&tmp);
+        sqlx::query("VACUUM INTO ?")
+            .bind(tmp.to_string_lossy().into_owned())
+            .execute(&self.pool)
+            .await?;
+        std::fs::rename(&tmp, &target)?;
+        let mut old: Vec<_> = std::fs::read_dir(dir)?
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("goodboydosebot-") && n.ends_with(".db"))
+            .collect();
+        old.sort();
+        let excess = old.len().saturating_sub(keep);
+        for n in &old[..excess] {
+            let _ = std::fs::remove_file(dir.join(n));
+        }
+        Ok(())
+    }
+}
