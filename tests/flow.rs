@@ -85,7 +85,7 @@ async fn onboarding_sets_timezone_and_pet() {
     tap(&db, &a, "w:pet:c").await;
     txt(&db, &a, "best <b>pup").await;
     let u = db.user(1).await.unwrap().unwrap();
-    assert_eq!(u.tz.unwrap().name(), "Europe/Amsterdam");
+    assert_eq!(u.tz.unwrap().name(), "America/New_York");
     assert_eq!(u.pet_name, "best <b>pup");
 }
 

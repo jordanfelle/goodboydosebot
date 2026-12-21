@@ -20,13 +20,13 @@ const MAX_TIMES: usize = 6;
 const SLOT_MARGIN_MIN: i64 = 5;
 
 const COMMON_TZ: [&str; 8] = [
-    "Europe/Amsterdam",
-    "Europe/London",
     "America/New_York",
     "America/Chicago",
     "America/Denver",
     "America/Los_Angeles",
-    "Australia/Sydney",
+    "America/Phoenix",
+    "America/Anchorage",
+    "Pacific/Honolulu",
     "UTC",
 ];
 const PETS: [&str; 3] = ["good boy", "good girl", "good pup"];
@@ -336,7 +336,7 @@ async fn prompt<N>(cx: &Ctx<'_, N>, user: &UserRow, w: &Wiz) -> Result<Out> {
     Ok(match w {
         Wiz::Tz { .. } => Out::new(
             chat,
-            "Which timezone are you in? Tap one, or type an IANA name like <code>Europe/Amsterdam</code>.",
+            "Which timezone are you in? Tap one, or type an IANA name like <code>America/New_York</code>.",
         )
         .rows(
             COMMON_TZ
