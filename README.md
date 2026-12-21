@@ -7,7 +7,7 @@ then tells a friend you picked.
 - Buttons on every reminder: **Taken**, **Snooze 15m**, **Skip**. It re-pings every 30 minutes until you answer.
 - Before the bot messages your buddy it warns you first, so you can still stop it. Unless you turn the warning off.
 - Your buddy has to accept first (by `@username` if they already use the bot, or through a single-use invite link). Nobody is added without agreeing.
-- `/deleteme` removes all your data.
+- `/deleteme` removes all your data from the live database. Nightly snapshots (see `BACKUP_DIR`) are not rewritten and age out after 7 days, plus whatever retention your own backup tool adds.
 
 Written in Rust with SQLite. Self-hostable, one small container.
 
@@ -66,7 +66,7 @@ overlapping tick never sends a message twice.
 ## Privacy
 
 Only what is needed is stored: your Telegram id, chat id, username, timezone and your schedules and dose history.
-The schedule name is free text you choose; it does not have to be a medication name.
+The schedule name is free text you choose; it does not have to be a medication name. Deleting your account does not rewrite existing backup copies: snapshots are kept for 7 days, and a host that backs up the snapshot folder keeps them as long as its own retention says. Self-hosters who need immediate erasure should delete the files in `BACKUP_DIR` and in their backups too.
 
 ## License
 

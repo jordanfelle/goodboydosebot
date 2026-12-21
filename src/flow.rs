@@ -306,7 +306,7 @@ async fn command<N: Notifier>(
         "deleteme" => Ok(vec![
             Out::new(
                 chat,
-                "This deletes <b>all</b> your schedules, history and buddy links, and can't be undone. Sure?",
+                "This deletes <b>all</b> your schedules, history and buddy links, and can't be undone. Backup copies I keep for safety (up to 7 days) are not rewritten; they age out on their own. Sure?",
             )
             .rows(vec![vec![
                 btn("Yes, delete everything", format!("m:delyes:{}", cx.now.timestamp())),
@@ -1079,7 +1079,10 @@ async fn manage_button<N>(cx: &Ctx<'_, N>, user: &UserRow, rest: &str) -> Result
             // Owners who relied on this person as their buddy are told before the links vanish.
             let owners = cx.db.buddy_for(user.tg_id).await?;
             cx.db.delete_user(user.tg_id).await?;
-            let mut v = vec![Out::new(chat, "All your data is deleted. Bye for now! 🐾")];
+            let mut v = vec![Out::new(
+                chat,
+                "All your data is deleted from the live database; old backup copies expire within 7 days. Bye for now! 🐾",
+            )];
             for o in owners {
                 if let Some(ou) = cx.db.user(o.user_id).await? {
                     v.push(Out::new(
