@@ -316,14 +316,26 @@ impl Db {
     }
 
     /// The buddy alert was delivered to `chat`. Follow-ups go to this chat.
-    pub async fn set_buddy_notified(&self, id: i64, chat: i64, now: DateTime<Utc>) -> Result<()> {
-        sqlx::query("UPDATE doses SET buddy_notified_at = ?, notified_chat = ? WHERE id = ?")
-            .bind(now)
-            .bind(chat)
+    /// Returns false if the dose was closed (taken / skipped / missed) while the alert was in flight: then nobody
+    /// recorded that the buddy was told, so the caller must send the follow-up itself.
+    pub async fn set_buddy_notified(&self, id: i64, chat: i64, now: DateTime<Utc>) -> Result<bool> {
+        let r = sqlx::query(
+            "UPDATE doses SET buddy_notified_at = ?, notified_chat = ? WHERE id = ? AND status = 'escalated'",
+        )
+        .bind(now)
+        .bind(chat)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(r.rows_affected() == 1)
+    }
+
+    /// The dose's current status text (`pending`, `escalated`, `taken`, ...), read fresh from the database.
+    pub async fn dose_status(&self, id: i64) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar("SELECT status FROM doses WHERE id = ?")
             .bind(id)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
+            .fetch_optional(&self.pool)
+            .await?)
     }
 
     /// Counts a failed attempt to reach the buddy; returns the new total.
