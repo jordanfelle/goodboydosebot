@@ -197,7 +197,14 @@ async fn handle<N: Notifier>(db: &Db, n: &N, od: &OpenDose, now: DateTime<Utc>) 
             }
             escalate(db, n, od, late, now, &base).await?;
         }
-        Action::NotifyBuddy { late } => escalate(db, n, od, late, now, &base).await?,
+        Action::NotifyBuddy { late } => {
+            // The open-dose list was read at the start of the tick: re-check, so a Taken/Skip that landed since
+            // doesn't leave the buddy with an alert for a dose that is already settled.
+            if db.dose_status(od.id).await?.as_deref() != Some("escalated") {
+                return Ok(());
+            }
+            escalate(db, n, od, late, now, &base).await?
+        }
         Action::Miss => {
             if !db.mark_missed(od.id).await? {
                 return Ok(());
@@ -237,7 +244,27 @@ async fn escalate<N: Notifier>(
             };
             match n.send(chat, msg).await {
                 Ok(_) => {
-                    db.set_buddy_notified(od.id, chat, now).await?;
+                    if !db.set_buddy_notified(od.id, chat, now).await? {
+                        // Taken/skipped while the alert was in flight: the closer saw no alerted chat and sent
+                        // nothing, so correct the record for the buddy here.
+                        let tpl = match db.dose_status(od.id).await?.as_deref() {
+                            Some("taken") => Some(copy::BUDDY_ALL_GOOD.pick()),
+                            Some("skipped") => Some(copy::BUDDY_SKIPPED.pick()),
+                            _ => None,
+                        };
+                        if let Some(t) = tpl {
+                            let _ = n
+                                .send(
+                                    chat,
+                                    Message {
+                                        text: render(t, base),
+                                        dose_buttons: None,
+                                    },
+                                )
+                                .await;
+                        }
+                        return Ok(());
+                    }
                     true
                 }
                 Err(SendError::Blocked) => {
@@ -299,7 +326,12 @@ async fn tell_owner<N: Notifier>(
 
 async fn fail_owner(db: &Db, od: &OpenDose, e: SendError, revert: Revert) -> Result<()> {
     match e {
-        SendError::Blocked => db.set_blocked(od.owner_id).await?,
+        SendError::Blocked => {
+            // The reminder never arrived, so it must not count as delivered: otherwise a user who blocked the bot
+            // before their first reminder would still have their buddy alerted about a dose they never saw.
+            db.set_blocked(od.owner_id).await?;
+            db.revert(od.id, revert).await?;
+        }
         SendError::Other(msg) => {
             tracing::warn!(dose = od.id, error = %msg, "send failed, will retry");
             db.revert(od.id, revert).await?;

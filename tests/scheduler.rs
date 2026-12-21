@@ -359,6 +359,40 @@ async fn blocked_owner_is_not_messaged() {
     tick(&db, &n, at(6, 0)).await.unwrap();
     assert!(n.take().is_empty());
 }
+#[tokio::test]
+async fn owner_who_blocked_before_the_first_reminder_never_gets_the_buddy_alerted() {
+    let (db, n) = world(true).await;
+    n.block_chats.lock().unwrap().push(OWNER_CHAT);
+    for (h, m) in [(6, 0), (6, 30), (8, 45), (9, 0), (9, 15), (10, 0)] {
+        tick(&db, &n, at(h, m)).await.unwrap();
+    }
+    assert_eq!(n.tries(BUDDY_CHAT), 0, "the owner never saw a reminder");
+}
+
+#[tokio::test]
+async fn buddy_alert_that_loses_a_race_with_taken_is_followed_up() {
+    let (db, n) = world(true).await;
+    tick(&db, &n, at(6, 0)).await.unwrap();
+    tick(&db, &n, at(8, 45)).await.unwrap();
+    tick(&db, &n, at(9, 0)).await.unwrap();
+    n.take();
+    let id = count(&db, "SELECT id FROM doses").await;
+    // Recording the alert works while the dose is still escalated...
+    assert!(
+        db.set_buddy_notified(id, BUDDY_CHAT, at(9, 0))
+            .await
+            .unwrap()
+    );
+    // ...but not once it has been settled: the caller must then send the follow-up itself.
+    confirm_taken(&db, &n, id, at(9, 1)).await.unwrap();
+    assert!(
+        !db.set_buddy_notified(id, BUDDY_CHAT, at(9, 2))
+            .await
+            .unwrap()
+    );
+    assert_eq!(db.dose_status(id).await.unwrap().as_deref(), Some("taken"));
+}
+
 fn to(msgs: &[(i64, String)], chat: i64) -> Vec<&String> {
     msgs.iter()
         .filter(|(c, _)| *c == chat)
